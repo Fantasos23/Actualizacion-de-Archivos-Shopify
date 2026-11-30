@@ -596,7 +596,7 @@ def es_bodega_permitida_shopify(id_bodega=None, codigo_bodega=None):
     return False
 
 def obtener_stock_puntual_serpi(codigo_sku, forzar_en_vivo=True):
-    """Consulta las existencias de un SKU específico sumando únicamente las bodegas autorizadas (BG y CG) en la API de SERPI en tiempo real."""
+    """Consulta las existencias de un SKU específico sumando únicamente las bodegas autorizadas (BG y CG) en la API de SERPI en tiempo real, ignorando saldos negativos."""
     try:
         codigo_str = str(codigo_sku).strip()
         hoy = datetime.now().strftime("%Y-%m-%d")
@@ -607,12 +607,14 @@ def obtener_stock_puntual_serpi(codigo_sku, forzar_en_vivo=True):
             for r in res:
                 if str(r.get("codigo", "")).strip() == codigo_str:
                     if es_bodega_permitida_shopify(r.get("idBodega"), r.get("codigoBodega")):
-                        total_stock += float(r.get("saldo", 0) or 0)
+                        saldo_val = float(r.get("saldo", 0) or 0)
+                        if saldo_val > 0:
+                            total_stock += saldo_val
                     found = True
             if found:
                 return max(0, int(total_stock))
             if len(res) > 0:
-                return max(0, int(sum(float(r.get("saldo", 0) or 0) for r in res if es_bodega_permitida_shopify(r.get("idBodega"), r.get("codigoBodega")))))
+                return max(0, int(sum(float(r.get("saldo", 0) or 0) for r in res if es_bodega_permitida_shopify(r.get("idBodega"), r.get("codigoBodega")) and float(r.get("saldo", 0) or 0) > 0)))
     except Exception:
         pass
     return 0
@@ -725,7 +727,11 @@ def enriquecer_snapshot_serpi_completo(status_callback=None, incluir_recalculo_s
         for item in saldos_raw:
             cod = str(item.get("codigo", "")).strip()
             if cod and es_bodega_permitida_shopify(item.get("idBodega"), item.get("codigoBodega")):
-                saldos_map[cod] = saldos_map.get(cod, 0) + int(float(item.get("saldo", 0) or 0))
+                saldo_item = float(item.get("saldo", 0) or 0)
+                if cod not in saldos_map:
+                    saldos_map[cod] = 0
+                if saldo_item > 0:
+                    saldos_map[cod] += int(saldo_item)
 
     # 4. Consolidar catálogo con Ficha Técnica, Precios y Stock en RAM
     for art in articulos_raw:
@@ -1318,7 +1324,8 @@ def consultar_datos_individuales_serpi(codigo_sku):
             b_cod = str(r.get("codigoBodega", "")).strip()
             saldo = float(r.get("saldo", 0) or 0)
             es_permitida = es_bodega_permitida_shopify(b_id, b_cod)
-            if es_permitida:
+            # Solo sumar saldos positivos (> 0) para evitar que saldos negativos anulen bodegas con stock
+            if es_permitida and saldo > 0:
                 stock_permitido += saldo
             bodegas_detalle.append({
                 "id_bodega": b_id,
@@ -2865,12 +2872,16 @@ with tab_personalizada:
                         if pr.get("id_articulo"):
                             precios_delta_map[int(pr.get("id_articulo"))] = p_val
 
-                # Pre-indexar saldos delta sumando bodegas autorizadas (BG=16, CG=17)
+                # Pre-indexar saldos delta sumando bodegas autorizadas (BG=16, CG=17) ignorando saldos negativos
                 saldos_delta_map = {}
                 for sr in saldos_delta:
                     c_stk = str(sr.get("codigo", "")).strip()
                     if c_stk and es_bodega_permitida_shopify(sr.get("idBodega"), sr.get("codigoBodega")):
-                        saldos_delta_map[c_stk] = saldos_delta_map.get(c_stk, 0.0) + float(sr.get("saldo", 0) or 0)
+                        saldo_sr = float(sr.get("saldo", 0) or 0)
+                        if c_stk not in saldos_delta_map:
+                            saldos_delta_map[c_stk] = 0.0
+                        if saldo_sr > 0:
+                            saldos_delta_map[c_stk] += saldo_sr
 
                 # Consolidar universo de artículos modificados
                 articulos_por_codigo = {}
