@@ -758,6 +758,7 @@ def enriquecer_snapshot_serpi_completo(status_callback=None, incluir_recalculo_s
             "paginas": cp.get("paginas", "") or "",
             "categoria": cp.get("categoria", "") or "",
             "camposPersonalizados": cp,
+            "sinopsis": cp.get("descripcion", "") or "",
             "stock": stk,
             "precio": prc,
             "ultima_actualizacion": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1725,7 +1726,8 @@ def crear_producto_en_shopify(item_serpi, estado_inicial="DRAFT"):
 
         cp = item_serpi.get("camposPersonalizados", {}) or {}
         handle = limpiar_para_handle(titulo)
-        desc_raw = cp.get("descripcion") or item_serpi.get("descripcion_larga") or ""
+        # La sinopsis en SERPI se encuentra exclusivamente en camposPersonalizados["descripcion"]
+        desc_raw = cp.get("descripcion", "") or ""
         desc_html = formatear_descripcion_html(desc_raw)
 
         # Tags nativos
@@ -1890,17 +1892,43 @@ def actualizar_producto_con_esquema(product_id, row, campos_permitidos=None):
     
     # A. Descripción HTML
     if campos_permitidos is None or "descriptionHtml" in campos_permitidos:
-        posibles_desc = campos_estandar.get("descriptionHtml", {}).get(
-            "posibles_columnas_excel", ["descriptionHtml", "descripcion", "descripcion_larga", "sinopsis"]
-        )
-        v_desc = obtener_valor_fila(row, posibles_desc)
-        if v_desc is not None:
+        v_desc = None
+        # 1. Prioridad estricta para SERPI: solo buscar en camposPersonalizados["descripcion"]
+        if isinstance(row, dict):
+            cp = row.get("camposPersonalizados")
+            if isinstance(cp, dict) and cp.get("descripcion"):
+                v_desc = str(cp.get("descripcion")).strip()
+        elif isinstance(row, pd.Series):
+            if "camposPersonalizados" in row and isinstance(row["camposPersonalizados"], dict):
+                cp = row["camposPersonalizados"]
+                if cp.get("descripcion"):
+                    v_desc = str(cp.get("descripcion")).strip()
+            elif "sinopsis" in row and row["sinopsis"] and str(row["sinopsis"]).strip() != "" and str(row["sinopsis"]).lower() != "nan":
+                v_desc = str(row["sinopsis"]).strip()
+
+        # 2. Si NO viene de SERPI (ej. archivo Excel con columna Descripción / Body HTML)
+        if not v_desc:
+            es_registro_serpi = (
+                isinstance(row, dict) and ("camposPersonalizados" in row or "idgrupocontable" in row or "idlinea" in row)
+            ) or (
+                isinstance(row, pd.Series) and ("camposPersonalizados" in row.index or "idgrupocontable" in row.index or "idlinea" in row.index)
+            )
+            # Solo si NO es de SERPI permitimos mapear columnas Excel como Descripción
+            if not es_registro_serpi:
+                posibles_desc = campos_estandar.get("descriptionHtml", {}).get(
+                    "posibles_columnas_excel", ["descriptionHtml", "descripcion", "body_html"]
+                )
+                v_desc = obtener_valor_fila(row, posibles_desc)
+
+        if v_desc is not None and str(v_desc).strip() != "" and str(v_desc).lower() != "nan":
             input_product["descriptionHtml"] = formatear_descripcion_html(v_desc)
 
     # B. Vendor / Proveedor / Autor (NATIVO: En Troya, Vendor = Autor)
     if campos_permitidos is None or "vendor" in campos_permitidos:
         posibles_vendor = ["autor", "Autor", "vendor", "Vendor", "proveedor", "marca"]
         v_vendor = obtener_valor_fila(row, posibles_vendor)
+        if v_vendor is None and isinstance(row, dict) and isinstance(row.get("camposPersonalizados"), dict):
+            v_vendor = row["camposPersonalizados"].get("autor")
         if v_vendor is not None:
             input_product["vendor"] = str(v_vendor).strip()
 
@@ -1908,6 +1936,8 @@ def actualizar_producto_con_esquema(product_id, row, campos_permitidos=None):
     if campos_permitidos is None or "productType" in campos_permitidos:
         posibles_type = ["editorial", "Editorial", "productType", "Product Type", "tipo", "sello"]
         v_type = obtener_valor_fila(row, posibles_type)
+        if v_type is None and isinstance(row, dict) and isinstance(row.get("camposPersonalizados"), dict):
+            v_type = row["camposPersonalizados"].get("editorial")
         if v_type is not None:
             input_product["productType"] = str(v_type).strip()
 
@@ -1915,6 +1945,8 @@ def actualizar_producto_con_esquema(product_id, row, campos_permitidos=None):
     if campos_permitidos is None or "tags" in campos_permitidos:
         posibles_tags = ["tags", "Tags", "etiquetas", "Etiquetas", "categoria", "Categoria"]
         v_tags = obtener_valor_fila(row, posibles_tags)
+        if v_tags is None and isinstance(row, dict) and isinstance(row.get("camposPersonalizados"), dict):
+            v_tags = row["camposPersonalizados"].get("etiquetas") or row["camposPersonalizados"].get("categoria")
         if v_tags is not None:
             if isinstance(v_tags, list):
                 input_product["tags"] = [str(t).strip() for t in v_tags if str(t).strip()]
@@ -1933,6 +1965,14 @@ def actualizar_producto_con_esquema(product_id, row, campos_permitidos=None):
 
         posibles = info_meta.get("posibles_columnas_excel", [key_meta])
         v_meta = obtener_valor_fila(row, posibles)
+        if v_meta is None and isinstance(row, dict) and isinstance(row.get("camposPersonalizados"), dict):
+            cp_m = row["camposPersonalizados"]
+            for pos_k in posibles:
+                if pos_k in cp_m and cp_m[pos_k]:
+                    v_meta = cp_m[pos_k]
+                    break
+            if v_meta is None and key_meta in cp_m and cp_m[key_meta]:
+                v_meta = cp_m[key_meta]
         if v_meta is not None:
             v_meta_str = str(v_meta).strip()
             tipo_meta = info_meta.get("type", "single_line_text_field")
