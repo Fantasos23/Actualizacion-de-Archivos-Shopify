@@ -312,6 +312,35 @@
                 "editorial",
                 "custom.editorial"
             ]
+        },
+        "medidas": {
+            "name": "Medidas",
+            "namespace": "custom",
+            "key": "medidas",
+            "type": "single_line_text_field",
+            "posibles_columnas_excel": [
+                "medidas (product.metafields.custom.medidas)",
+                "medidas",
+                "Medidas",
+                "dimensiones",
+                "Dimensiones",
+                "custom.medidas"
+            ]
+        },
+        "tamano_de_letra": {
+            "name": "Tamaño de letra",
+            "namespace": "custom",
+            "key": "tamano_de_letra",
+            "type": "single_line_text_field",
+            "posibles_columnas_excel": [
+                "tamano_de_letra (product.metafields.custom.tamano_de_letra)",
+                "tamano_de_letra",
+                "tamaño de letra",
+                "tamano de letra",
+                "Tamaño de letra",
+                "Tamaño de medidas",
+                "custom.tamano_de_letra"
+            ]
         }
     }
 }

@@ -757,6 +757,9 @@ def enriquecer_snapshot_serpi_completo(status_callback=None, incluir_recalculo_s
             "estado": cp.get("estado", "") or "",
             "paginas": cp.get("paginas", "") or "",
             "categoria": cp.get("categoria", "") or "",
+            "dimensiones": cp.get("dimensiones") or cp.get("Dimensiones") or "",
+            "medidas": cp.get("dimensiones") or cp.get("Dimensiones") or cp.get("medidas") or "",
+            "tamano_de_letra": cp.get("tamaño de letra") or cp.get("tamano de letra") or cp.get("Tamaño de letra") or cp.get("tamano_de_letra") or "",
             "camposPersonalizados": cp,
             "sinopsis": cp.get("descripcion", "") or "",
             "stock": stk,
@@ -1753,15 +1756,34 @@ def crear_producto_en_shopify(item_serpi, estado_inicial="DRAFT"):
             "type": "single_line_text_field"
         }]
 
+        MAPEO_LLAVES_SERPI = {
+            "dimensiones": "medidas",
+            "medidas": "medidas",
+            "tamaño de letra": "tamano_de_letra",
+            "tamano de letra": "tamano_de_letra",
+            "tamaño_de_letra": "tamano_de_letra",
+            "tamano_de_letra": "tamano_de_letra",
+            "tamaño de medidas": "tamano_de_letra",
+            "tamano de medidas": "tamano_de_letra",
+            "autor": "autor",
+            "editorial": "editorial",
+            "presentacion": "presentacion",
+            "estado": "estado",
+            "paginas": "paginas",
+            "categoria": "categoria"
+        }
+
         for k_meta, v_meta in cp.items():
-            if k_meta.lower() in ["descripcion", "etiquetas", "tags"]:
+            k_clean = str(k_meta).strip().lower()
+            if k_clean in ["descripcion", "etiquetas", "tags"]:
                 continue
             if v_meta is not None and str(v_meta).strip():
                 val_limpio = str(v_meta).strip()
-                tipo_campo = "multi_line_text_field" if "\n" in val_limpio or "\r" in val_limpio else "single_line_text_field"
+                target_key = MAPEO_LLAVES_SERPI.get(k_clean, k_meta)
+                tipo_campo = "multi_line_text_field" if ("\n" in val_limpio or "\r" in val_limpio) and len(val_limpio) > 255 else "single_line_text_field"
                 metafields_input.append({
                     "namespace": "custom",
-                    "key": k_meta,
+                    "key": target_key,
                     "value": val_limpio,
                     "type": tipo_campo
                 })
@@ -1965,14 +1987,22 @@ def actualizar_producto_con_esquema(product_id, row, campos_permitidos=None):
 
         posibles = info_meta.get("posibles_columnas_excel", [key_meta])
         v_meta = obtener_valor_fila(row, posibles)
-        if v_meta is None and isinstance(row, dict) and isinstance(row.get("camposPersonalizados"), dict):
-            cp_m = row["camposPersonalizados"]
-            for pos_k in posibles:
-                if pos_k in cp_m and cp_m[pos_k]:
-                    v_meta = cp_m[pos_k]
-                    break
-            if v_meta is None and key_meta in cp_m and cp_m[key_meta]:
-                v_meta = cp_m[key_meta]
+        if v_meta is None:
+            cp_m = None
+            if isinstance(row, dict) and isinstance(row.get("camposPersonalizados"), dict):
+                cp_m = row["camposPersonalizados"]
+            elif isinstance(row, pd.Series) and "camposPersonalizados" in row and isinstance(row["camposPersonalizados"], dict):
+                cp_m = row["camposPersonalizados"]
+            
+            if cp_m:
+                cp_lower = {str(k).strip().lower(): v for k, v in cp_m.items()}
+                for pos_k in posibles:
+                    pos_clean = str(pos_k).strip().lower()
+                    if pos_clean in cp_lower and cp_lower[pos_clean] is not None and str(cp_lower[pos_clean]).strip():
+                        v_meta = cp_lower[pos_clean]
+                        break
+                if v_meta is None and key_meta.lower() in cp_lower and cp_lower[key_meta.lower()] is not None and str(cp_lower[key_meta.lower()]).strip():
+                    v_meta = cp_lower[key_meta.lower()]
         if v_meta is not None:
             v_meta_str = str(v_meta).strip()
             tipo_meta = info_meta.get("type", "single_line_text_field")
@@ -2558,6 +2588,11 @@ with tab_individual:
             shopify_pres = str(datos_shopify.get("metafields", {}).get("custom.presentacion", "")).strip()
             shopify_pag = str(datos_shopify.get("metafields", {}).get("custom.paginas", "")).strip()
 
+            erp_medidas = str(cp_sp.get("dimensiones") or cp_sp.get("Dimensiones") or cp_sp.get("medidas") or "").strip()
+            erp_letra = str(cp_sp.get("tamaño de letra") or cp_sp.get("tamano de letra") or cp_sp.get("Tamaño de letra") or cp_sp.get("tamano_de_letra") or "").strip()
+            shopify_medidas = str(datos_shopify.get("metafields", {}).get("custom.medidas", "")).strip()
+            shopify_letra = str(datos_shopify.get("metafields", {}).get("custom.tamano_de_letra", "")).strip()
+
             diff_ficha = False
             detalles_ficha = []
             if erp_autor and erp_autor.lower() != shopify_autor.lower():
@@ -2572,6 +2607,12 @@ with tab_individual:
             if erp_pag and erp_pag != shopify_pag:
                 diff_ficha = True
                 detalles_ficha.append(f"Páginas ('{shopify_pag}' ➔ '{erp_pag}')")
+            if erp_medidas and erp_medidas.lower() != shopify_medidas.lower():
+                diff_ficha = True
+                detalles_ficha.append(f"Medidas ('{shopify_medidas}' ➔ '{erp_medidas}')")
+            if erp_letra and erp_letra.lower() != shopify_letra.lower():
+                diff_ficha = True
+                detalles_ficha.append(f"Tamaño de letra ('{shopify_letra}' ➔ '{erp_letra}')")
 
             if diff_ficha:
                 diffs.append("📑 Ficha Técnica / Metacampos: " + ", ".join(detalles_ficha))
@@ -2610,6 +2651,10 @@ with tab_individual:
                         st.write(f"- **Editorial:** {erp_editorial or 'N/A'}")
                         st.write(f"- **Presentación:** {erp_pres or 'N/A'}")
                         st.write(f"- **Páginas:** {erp_pag or 'N/A'}")
+                        if erp_medidas:
+                            st.write(f"- **Medidas (Dimensiones):** {erp_medidas}")
+                        if erp_letra:
+                            st.write(f"- **Tamaño de letra:** {erp_letra}")
                         st.write(f"- **Grupo Contable:** {datos_serpi.get('grupo_contable')}")
                         desc_larga = cp_sp.get("descripcion") or art_sp.get("descripcion_larga") or ""
                         if desc_larga:
